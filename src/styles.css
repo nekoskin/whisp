@@ -2447,19 +2447,40 @@ button.spinning svg {
     max-width: 100vw;
   }
 
-  /* ── Setting rows: лейбл + value на одной строке wrap ── */
-  /* Too little width for two columns: fall back to flex so a control that
-     does not fit next to its label wraps onto its own line by itself. */
   .setting-row {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    column-gap: 8px;
-    row-gap: 4px;
+    column-gap: 12px;
+    row-gap: 2px;
   }
-  .setting-label { flex: 1 1 auto; }
-  .setting-hint { flex: 1 0 100%; order: 3; }
-  .setting-value { flex: 0 1 auto; margin-left: auto; }
+  .setting-label {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+    line-height: 1.3;
+  }
+  .setting-row:has(.setting-hint) .setting-label {
+    min-height: 0;
+  }
+  .setting-hint {
+    grid-column: 1;
+    grid-row: 2;
+    line-height: 1.35;
+  }
+  .setting-value {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    align-self: center;
+  }
+  .setting-row:has(.setting-hint) .setting-value {
+    grid-row: 1 / span 2;
+    align-self: center;
+  }
+  .setting-value input[type="number"] {
+    width: 72px;
+  }
   .setting-row:has(.socks-auth) .setting-label,
   .setting-row:has(.pill-btn[data-pingmode]) .setting-label,
   .setting-row:has(#btn-open-config) .setting-label,
@@ -2467,13 +2488,61 @@ button.spinning svg {
   .setting-value:has(.pill-btn[data-pingmode]),
   .setting-value:has(#btn-open-config) { top: 0; }
 
+  .setting-row:has(.socks-auth) .setting-label,
+  .setting-row:has(.dns-picker) .setting-label,
+  .setting-row:has(.pill-btn[data-vpndns]) .setting-label,
+  .setting-row:has(.pill-btn[data-fragmode]) .setting-label {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    margin-bottom: 4px;
+  }
+  .setting-value.socks-auth,
+  .setting-value:has(.dns-picker),
+  .setting-value:has(#set-vpn-dns),
+  .setting-value:has(.pill-btn[data-vpndns]),
+  .setting-value:has(.pill-btn[data-fragmode]) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+    max-width: 100%;
+    justify-self: stretch;
+  }
+  .setting-row:has(.socks-auth) .setting-hint,
+  .setting-row:has(.dns-picker) .setting-hint,
+  .setting-row:has(.pill-btn[data-vpndns]) .setting-hint,
+  .setting-row:has(.pill-btn[data-fragmode]) .setting-hint {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    margin-top: 4px;
+  }
+  .dns-picker-menu {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-x: auto;
+  }
+  .dns-table {
+    width: 100%;
+    grid-template-columns: max-content minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 8px;
+    row-gap: 4px;
+  }
+  .dns-table-head {
+    padding: 2px 4px 6px;
+    white-space: nowrap;
+  }
+  .dns-picker-ip {
+    padding: 3px 6px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
   .setting-value.socks-auth {
-    flex: 1 1 100%;
     flex-wrap: nowrap;
   }
-  .setting-value:has(.pill-btn[data-vpndns]) { flex: 1 1 100%; }
-  .setting-value:has(.pill-btn[data-vpndns]) .pill-group { width: 100%; }
-  .setting-value:has(.pill-btn[data-vpndns]) .pill-btn { flex: 1 1 0; }
+  .setting-value:has(.pill-btn[data-vpndns]) .pill-group,
+  .setting-value:has(.pill-btn[data-fragmode]) .pill-group { width: 100%; }
+  .setting-value:has(.pill-btn[data-vpndns]) .pill-btn,
+  .setting-value:has(.pill-btn[data-fragmode]) .pill-btn { flex: 1 1 0; text-align: center; }
   .setting-value.socks-auth input[type="text"],
   .setting-value.socks-auth input[type="password"],
   .socks-auth .field-with-icon {

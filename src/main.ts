@@ -189,7 +189,8 @@ const i18n: Record<Lang, Record<string, string>> = {
     tlsTcpSplitHint: "TLS-записи или чистый TCP-сплит без лишних TLS-заголовков",
     autoEvolve: "Авто-эволюция обхода",
     autoEvolveHint: "При блокировке подбирает новые формы ClientHello и запоминает рабочий обход",
-    resetPolicy: "Сбросить память обхода",
+    resetPolicy: "Память обхода",
+    resetPolicyBtn: "Сбросить",
     resetPolicyDone: "Память обхода очищена",
     isp: "Провайдер",
     dnsService: "Сервис", dnsPrimary: "Основной", dnsSecondary: "Дополнительный", dnsCustom: "Свой", dnsCustomHint: "IP или https://…",
@@ -306,7 +307,8 @@ const i18n: Record<Lang, Record<string, string>> = {
     tlsTcpSplitHint: "TLS record split or pure TCP split without extra headers",
     autoEvolve: "Auto-evolve bypass",
     autoEvolveHint: "Evolves new ClientHello shapes automatically when standard arms are blocked",
-    resetPolicy: "Reset bypass memory",
+    resetPolicy: "Bypass memory",
+    resetPolicyBtn: "Reset",
     resetPolicyDone: "Bypass memory cleared",
     isp: "ISP",
     dnsService: "Service", dnsPrimary: "Primary", dnsSecondary: "Secondary", dnsCustom: "Custom", dnsCustomHint: "IP or https://…",
@@ -423,7 +425,8 @@ const i18n: Record<Lang, Record<string, string>> = {
     tlsTcpSplitHint: "TLS 记录分片或仅按 TCP 分段发送",
     autoEvolve: "自动进化绕过",
     autoEvolveHint: "标准模式被拦截时自动探索并记住可用绕过方案",
-    resetPolicy: "重置绕过缓存",
+    resetPolicy: "绕过缓存",
+    resetPolicyBtn: "重置",
     resetPolicyDone: "绕过缓存已清除",
     isp: "运营商",
     dnsService: "服务", dnsPrimary: "主要", dnsSecondary: "备用", dnsCustom: "自定义", dnsCustomHint: "IP 或 https://…",
@@ -540,7 +543,8 @@ const i18n: Record<Lang, Record<string, string>> = {
     tlsTcpSplitHint: "تقسیم رکورد TLS یا تقسیم خالص TCP بدون هدر اضافی",
     autoEvolve: "تکامل خودکار دورزدن",
     autoEvolveHint: "در صورت مسدودی، شکل جدید ClientHello را پیدا و ذخیره می‌کند",
-    resetPolicy: "پاک کردن حافظه دورزدن",
+    resetPolicy: "حافظه دورزدن",
+    resetPolicyBtn: "پاک کردن",
     resetPolicyDone: "حافظه دورزدن پاک شد",
     isp: "ISP",
     dnsService: "سرویس", dnsPrimary: "اصلی", dnsSecondary: "پشتیبان", dnsCustom: "سفارشی", dnsCustomHint: "IP یا https://…",
@@ -2304,12 +2308,6 @@ function connsRows(): string {
 
 function renderSettings(): string {
   const vpnDnsVal = settings.vpn_dns || "1.1.1.1";
-  const vpnDnsPills = pills("data-vpndns", vpnDnsVal, [
-    ["1.1.1.1", "1.1.1.1"],
-    ["8.8.8.8", "8.8.8.8"],
-    ["77.88.8.8", "Yandex"],
-    ["system", t("isp")],
-  ], ` style="flex-wrap:wrap;gap:4px"`);
   const themePills = pills("data-theme", settings.theme || "", [["dark", t("dark")], ["auto", t("auto")]]);
   const pingPills = pills("data-pingmode", settings.ping_mode || "tcp", [["tcp", "TCP"], ["get", "GET"], ["head", "HEAD"], ["icmp", "ICMP"]]);
   const fragMode = settings.tls_tcp_split ? "tcp" : (settings.tls_fragment ? "record" : "off");
@@ -2319,13 +2317,13 @@ function renderSettings(): string {
     return `<div class="page-header"><h2 class="page-title">${t("settings")}</h2></div>
     <div class="settings-section">
       <div class="settings-section-title">sing-box</div>
-      ${row(t("vpnDns"), vpnDnsPills + textField("set-vpn-dns", vpnDnsVal, "1.1.1.1"), "", COLUMN_VALUE)}
+      ${row(t("vpnDns"), dnsPicker("set-vpn-dns", vpnDnsVal, "1.1.1.1"), "", COLUMN_VALUE)}
       ${row(t("dnsMode"), pills("data-dnsmode", settings.dns_mode || "tcp", [["udp", "UDP"], ["tcp", "TCP"], ["doh", "DoH"]]))}
       ${row(t("dnsStrategy"), pills("data-dnsstrategy", settings.dns_strategy || "fakeip", [["fakeip", t("dnsFakeip")], ["local", t("dnsLocal")]]))}
       ${row(t("mtuLabel"), `<input type="number" id="set-mtu" min="576" max="9000" value="${settings.mtu ?? 1500}" style="width:80px;box-sizing:border-box;text-align:right"/>`)}
       ${row(t("tlsFragment"), fragPills, t("tlsTcpSplitHint"))}
       ${row(t("autoEvolve"), toggleBox("set-auto-evolve", settings.auto_evolve !== false), t("autoEvolveHint"))}
-      ${row(t("resetPolicy"), `<button class="btn-sm" id="btn-reset-policy">${t("resetPolicy")}</button>`)}
+      ${row(t("resetPolicy"), `<button class="btn-sm" id="btn-reset-policy">${t("resetPolicyBtn")}</button>`)}
       ${row(t("ipv6Label"), toggleBox("set-ipv6", !!settings.ipv6))}
       ${row(t("ipv6FallbackLabel"), toggleBox("set-ipv6-fallback", settings.ipv6_fallback !== false))}
       ${row(t("ipv6OnlyLabel"), toggleBox("set-ipv6-only", !!settings.ipv6_only))}
@@ -2367,7 +2365,7 @@ function renderSettings(): string {
       ${row(t("vpnDns"), dnsPicker("set-vpn-dns", vpnDnsVal, "1.1.1.1:53"), "", COLUMN_VALUE)}
       ${row(t("tlsFragment"), fragPills, t("tlsTcpSplitHint"))}
       ${row(t("autoEvolve"), toggleBox("set-auto-evolve", settings.auto_evolve !== false), t("autoEvolveHint"))}
-      ${row(t("resetPolicy"), `<button class="btn-sm" id="btn-reset-policy">${t("resetPolicy")}</button>`)}
+      ${row(t("resetPolicy"), `<button class="btn-sm" id="btn-reset-policy">${t("resetPolicyBtn")}</button>`)}
       ${row(t("ipv6Label"), toggleBox("set-ipv6", !!settings.ipv6))}
       ${row(t("ipv6FallbackLabel"), toggleBox("set-ipv6-fallback", settings.ipv6_fallback !== false))}
       ${row(t("ipv6OnlyLabel"), toggleBox("set-ipv6-only", !!settings.ipv6_only))}
