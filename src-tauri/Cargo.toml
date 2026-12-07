@@ -29,6 +29,7 @@ tauri-plugin-fs = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-shell = "2"
 sha2 = "0.10"
+mimalloc = "0.1"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 keyring = "3"
@@ -58,7 +59,7 @@ members = ["crates/whisp-vpn-android"]
 
 
 [profile.release]
-opt-level = "s"
+opt-level = 3
 lto = true
 codegen-units = 1
 panic = "abort"

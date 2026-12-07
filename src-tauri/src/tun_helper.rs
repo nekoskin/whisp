@@ -1024,6 +1024,7 @@ mod tests {
                 secret: "",
                 kill_switch: false,
                 vpn_dns: "",
+                tunnel_socks_pass: "",
             });
             let fake_range = fake_ip_range(&config_text);
             let config = work.join("config.yaml");

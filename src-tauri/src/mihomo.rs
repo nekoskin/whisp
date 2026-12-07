@@ -1014,6 +1014,7 @@ pub struct MihomoConfig<'a> {
     pub secret: &'a str,
     pub kill_switch: bool,
     pub vpn_dns: &'a str,
+    pub tunnel_socks_pass: &'a str,
 }
 
 const SYSTEM_RESOLVER: &str = "system";
@@ -1180,11 +1181,17 @@ pub fn generate_config(cfg: &MihomoConfig) -> String {
     }
 
     let primary_proxy = external_proxy_yaml(cfg.external_link, "whisp-server").unwrap_or_else(|| {
-        // Reached only when there is no external profile at all: an unparsable one
-        // is refused earlier, so a broken link can never quietly become our tunnel.
+        let auth = if cfg.tunnel_socks_pass.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "    username: whisp\n    password: \"{}\"\n",
+                cfg.tunnel_socks_pass
+            )
+        };
         format!(
-            "  - name: whisp-server\n    type: socks5\n    server: {}\n    port: {}\n    udp: true\n",
-            server, server_port
+            "  - name: whisp-server\n    type: socks5\n    server: {}\n    port: {}\n{}    udp: true\n",
+            server, server_port, auth
         )
     });
 
@@ -2050,6 +2057,7 @@ mod tests {
             secret: "",
             kill_switch: false,
             vpn_dns: "",
+            tunnel_socks_pass: "",
         }
     }
 }

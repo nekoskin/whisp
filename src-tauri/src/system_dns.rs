@@ -229,6 +229,7 @@ mod tests {
             secret: "",
             kill_switch: false,
             vpn_dns,
+            tunnel_socks_pass: "",
         }
     }
 
