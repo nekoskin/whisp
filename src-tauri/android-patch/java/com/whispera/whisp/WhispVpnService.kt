@@ -38,10 +38,16 @@ class WhispVpnService : VpnService() {
         const val EXTRA_DNS_STRATEGY = "com.whispera.whisp.EXTRA_DNS_STRATEGY"
         const val EXTRA_MTU        = "com.whispera.whisp.EXTRA_MTU"
         const val EXTRA_TLS_FRAGMENT = "com.whispera.whisp.EXTRA_TLS_FRAGMENT"
+        const val EXTRA_TLS_TCP_SPLIT = "com.whispera.whisp.EXTRA_TLS_TCP_SPLIT"
+        const val EXTRA_AUTO_EVOLVE = "com.whispera.whisp.EXTRA_AUTO_EVOLVE"
         const val EXTRA_AUTO_CONNECT = "com.whispera.whisp.EXTRA_AUTO_CONNECT"
         const val EXTRA_TUN_STACK = "com.whispera.whisp.EXTRA_TUN_STACK"
         const val EXTRA_QUIC = "com.whispera.whisp.EXTRA_QUIC"
         const val EXTRA_SERVER_IPV6 = "com.whispera.whisp.EXTRA_SERVER_IPV6"
+        const val EXTRA_PREWARM_CONNS = "com.whispera.whisp.EXTRA_PREWARM_CONNS"
+        const val EXTRA_IDLE_CONNS = "com.whispera.whisp.EXTRA_IDLE_CONNS"
+        const val DEFAULT_PREWARM_CONNS = 2
+        const val DEFAULT_IDLE_CONNS = 8
         const val EXTRA_MIXED_PORT = "com.whispera.whisp.EXTRA_MIXED_PORT"
         const val EXTRA_ALLOW_LAN  = "com.whispera.whisp.EXTRA_ALLOW_LAN"
         const val EXTRA_SOCKS_USER = "com.whispera.whisp.EXTRA_SOCKS_USER"
@@ -105,10 +111,14 @@ class WhispVpnService : VpnService() {
     private var pendingDnsStrategy: String = "fakeip"
     private var pendingMtu: Int = 1500
     private var pendingTlsFragment: Boolean = false
+    private var pendingTlsTcpSplit: Boolean = false
+    private var pendingAutoEvolve: Boolean = true
     private var pendingAutoConnect: Boolean = false
     private var pendingTunStack: String = "gvisor"
     private var pendingQuic: Boolean = false
     private var pendingServerIpv6: String = "auto"
+    private var pendingPrewarmConns: Int = DEFAULT_PREWARM_CONNS
+    private var pendingIdleConns: Int = DEFAULT_IDLE_CONNS
     private var pendingMixedPort: Int = 0
     private var pendingAllowLan: Boolean = false
     private var pendingSocksUser: String = ""
@@ -143,10 +153,14 @@ class WhispVpnService : VpnService() {
             .putString("dns_strategy", pendingDnsStrategy)
             .putInt("mtu",            pendingMtu)
             .putBoolean("tls_fragment", pendingTlsFragment)
+            .putBoolean("tls_tcp_split", pendingTlsTcpSplit)
+            .putBoolean("auto_evolve", pendingAutoEvolve)
             .putBoolean("auto_connect", pendingAutoConnect)
             .putString("tun_stack", pendingTunStack)
             .putBoolean("quic", pendingQuic)
             .putString("server_ipv6", pendingServerIpv6)
+            .putInt("prewarm_conns", pendingPrewarmConns)
+            .putInt("idle_conns", pendingIdleConns)
             .putBoolean("lockdown", lockdownActive())
             .putInt("mixed_port",     pendingMixedPort)
             .putBoolean("allow_lan",  pendingAllowLan)
@@ -170,10 +184,14 @@ class WhispVpnService : VpnService() {
         pendingDnsStrategy = p.getString("dns_strategy", "fakeip") ?: "fakeip"
         pendingMtu       = p.getInt("mtu", 1500)
         pendingTlsFragment = p.getBoolean("tls_fragment", false)
+        pendingTlsTcpSplit = p.getBoolean("tls_tcp_split", false)
+        pendingAutoEvolve = p.getBoolean("auto_evolve", true)
         pendingAutoConnect = p.getBoolean("auto_connect", false)
         pendingTunStack = p.getString("tun_stack", "gvisor") ?: "gvisor"
         pendingQuic = p.getBoolean("quic", false)
         pendingServerIpv6 = p.getString("server_ipv6", "auto") ?: "auto"
+        pendingPrewarmConns = p.getInt("prewarm_conns", DEFAULT_PREWARM_CONNS)
+        pendingIdleConns = p.getInt("idle_conns", DEFAULT_IDLE_CONNS)
         pendingMixedPort = p.getInt("mixed_port", 0)
         pendingAllowLan  = p.getBoolean("allow_lan", false)
         pendingSocksUser = p.getString("socks_user", "") ?: ""
@@ -219,10 +237,14 @@ class WhispVpnService : VpnService() {
                         pendingDnsStrategy = intent.getStringExtra(EXTRA_DNS_STRATEGY)?.takeIf { it in listOf("fakeip","local") } ?: "fakeip"
                         pendingMtu       = intent.getStringExtra(EXTRA_MTU)?.toIntOrNull()?.coerceIn(576, 9000) ?: 1500
                         pendingTlsFragment = (intent.getStringExtra(EXTRA_TLS_FRAGMENT) ?: "0") == "1"
+                        pendingTlsTcpSplit = (intent.getStringExtra(EXTRA_TLS_TCP_SPLIT) ?: "0") == "1"
+                        pendingAutoEvolve = (intent.getStringExtra(EXTRA_AUTO_EVOLVE) ?: "1") != "0"
                         pendingAutoConnect = (intent.getStringExtra(EXTRA_AUTO_CONNECT) ?: "0") == "1"
                         pendingTunStack = intent.getStringExtra(EXTRA_TUN_STACK)?.takeIf { it in listOf("system","gvisor","mixed") } ?: "gvisor"
                         pendingQuic = (intent.getStringExtra(EXTRA_QUIC) ?: "0") == "1"
                         pendingServerIpv6 = intent.getStringExtra(EXTRA_SERVER_IPV6) ?: "auto"
+                        pendingPrewarmConns = intent.getStringExtra(EXTRA_PREWARM_CONNS)?.toIntOrNull() ?: DEFAULT_PREWARM_CONNS
+                        pendingIdleConns = intent.getStringExtra(EXTRA_IDLE_CONNS)?.toIntOrNull() ?: DEFAULT_IDLE_CONNS
                         pendingMixedPort = intent.getStringExtra(EXTRA_MIXED_PORT)?.toIntOrNull() ?: 0
                         pendingAllowLan  = (intent.getStringExtra(EXTRA_ALLOW_LAN) ?: "0") == "1"
                         pendingSocksUser = intent.getStringExtra(EXTRA_SOCKS_USER) ?: ""
@@ -284,6 +306,10 @@ class WhispVpnService : VpnService() {
                     Log.i(TAG, "go-client Start() in-process")
                     runCatching { Goclient::class.java.getMethod("setServerIPv6", String::class.java).invoke(null, pendingServerIpv6) }
                         .onFailure { Log.w(TAG, "go-client cannot set the server IP family, it keeps its default") }
+                    runCatching { Goclient::class.java.getMethod("setConns", java.lang.Long.TYPE, java.lang.Long.TYPE).invoke(null, pendingPrewarmConns.toLong(), pendingIdleConns.toLong()) }
+                        .onFailure { Log.w(TAG, "go-client cannot set its connection counts, it keeps its defaults") }
+                    runCatching { Goclient::class.java.getMethod("setHelloBypass", java.lang.Boolean.TYPE, java.lang.Boolean.TYPE, java.lang.Boolean.TYPE).invoke(null, pendingTlsFragment, pendingTlsTcpSplit, pendingAutoEvolve) }
+                        .onFailure { Log.w(TAG, "go-client cannot set hello bypass mode, it keeps its defaults") }
                     Goclient.start(pendingConnKey, "127.0.0.1:1080", goLogPath, fp, pendingVpnDns, pendingRulesJson, pendingHwid)
                     socksAddr = "127.0.0.1:1080"
                     if (!waitForPort("127.0.0.1", 1080, 4000)) Log.w(TAG, "go-client did not bind on :1080 within 4s, proceeding anyway")

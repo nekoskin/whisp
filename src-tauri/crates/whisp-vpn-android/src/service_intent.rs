@@ -39,10 +39,14 @@ const EXTRA_DNS_MODE: &str = "com.whispera.whisp.EXTRA_DNS_MODE";
 const EXTRA_DNS_STRATEGY: &str = "com.whispera.whisp.EXTRA_DNS_STRATEGY";
 const EXTRA_MTU: &str = "com.whispera.whisp.EXTRA_MTU";
 const EXTRA_TLS_FRAGMENT: &str = "com.whispera.whisp.EXTRA_TLS_FRAGMENT";
+const EXTRA_TLS_TCP_SPLIT: &str = "com.whispera.whisp.EXTRA_TLS_TCP_SPLIT";
+const EXTRA_AUTO_EVOLVE: &str = "com.whispera.whisp.EXTRA_AUTO_EVOLVE";
 const EXTRA_AUTO_CONNECT: &str = "com.whispera.whisp.EXTRA_AUTO_CONNECT";
 const EXTRA_TUN_STACK: &str = "com.whispera.whisp.EXTRA_TUN_STACK";
 const EXTRA_QUIC: &str = "com.whispera.whisp.EXTRA_QUIC";
 const EXTRA_SERVER_IPV6: &str = "com.whispera.whisp.EXTRA_SERVER_IPV6";
+const EXTRA_PREWARM_CONNS: &str = "com.whispera.whisp.EXTRA_PREWARM_CONNS";
+const EXTRA_IDLE_CONNS: &str = "com.whispera.whisp.EXTRA_IDLE_CONNS";
 
 fn vm_and_ctx() -> Result<(JavaVM, *mut std::ffi::c_void), String> {
     // SAFETY: ndk_context::android_context() возвращает указатели,
@@ -78,6 +82,9 @@ fn send_action(
     tun_stack: Option<&str>,
     quic: Option<bool>,
     server_ipv6: Option<&str>,
+    conns: Option<(u32, u32)>,
+    tls_tcp_split: Option<bool>,
+    auto_evolve: Option<bool>,
     _stop: bool,
 ) -> Result<(), String> {
     let (vm, ctx_ptr) = vm_and_ctx()?;
@@ -166,6 +173,10 @@ fn send_action(
     if let Some(v6) = server_ipv6 {
         put_extra(EXTRA_SERVER_IPV6, v6)?;
     }
+    if let Some((prewarm, idle)) = conns {
+        put_extra(EXTRA_PREWARM_CONNS, &prewarm.to_string())?;
+        put_extra(EXTRA_IDLE_CONNS, &idle.to_string())?;
+    }
     if let Some(fp) = tls_fingerprint {
         put_extra(EXTRA_TLS_FINGERPRINT, fp)?;
     }
@@ -192,6 +203,12 @@ fn send_action(
     }
     if let Some(tf) = tls_fragment {
         put_extra(EXTRA_TLS_FRAGMENT, if tf { "1" } else { "0" })?;
+    }
+    if let Some(ts) = tls_tcp_split {
+        put_extra(EXTRA_TLS_TCP_SPLIT, if ts { "1" } else { "0" })?;
+    }
+    if let Some(ae) = auto_evolve {
+        put_extra(EXTRA_AUTO_EVOLVE, if ae { "1" } else { "0" })?;
     }
     if let Some(ac) = auto_connect {
         put_extra(EXTRA_AUTO_CONNECT, if ac { "1" } else { "0" })?;
@@ -230,6 +247,10 @@ pub fn start_vpn_service(
     tun_stack: &str,
     quic: bool,
     server_ipv6: &str,
+    prewarm_conns: u32,
+    idle_conns: u32,
+    tls_tcp_split: bool,
+    auto_evolve: bool,
 ) -> Result<(), String> {
     let dns = if vpn_dns.is_empty() {
         None
@@ -282,6 +303,9 @@ pub fn start_vpn_service(
         Some(tun_stack),
         Some(quic),
         Some(server_ipv6),
+        Some((prewarm_conns, idle_conns)),
+        Some(tls_tcp_split),
+        Some(auto_evolve),
         false,
     );
     if r.is_ok() {
@@ -293,6 +317,9 @@ pub fn start_vpn_service(
 pub fn stop_vpn_service() -> Result<(), String> {
     let r = send_action(
         ACTION_STOP,
+        None,
+        None,
+        None,
         None,
         None,
         None,
@@ -478,6 +505,10 @@ pub fn save_pending_start(
     tun_stack: &str,
     quic: bool,
     server_ipv6: &str,
+    prewarm_conns: u32,
+    idle_conns: u32,
+    tls_tcp_split: bool,
+    auto_evolve: bool,
 ) -> Result<(), String> {
     let (vm, ctx_ptr) = vm_and_ctx()?;
     let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
@@ -512,7 +543,7 @@ pub fn save_pending_start(
     env.call_static_method(
         &cls_class,
         "savePending",
-        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZLjava/lang/String;IZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IZZLjava/lang/String;ZLjava/lang/String;)V",
+        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZLjava/lang/String;IZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IZZLjava/lang/String;ZLjava/lang/String;IIZZ)V",
         &[
             JValue::Object(&j_rules.into()),
             JValue::Object(&j_key.into()),
@@ -532,6 +563,10 @@ pub fn save_pending_start(
             JValue::Object(&j_stack.into()),
             JValue::Bool(if quic { 1 } else { 0 }),
             JValue::Object(&j_server_ipv6.into()),
+            JValue::Int(prewarm_conns as i32),
+            JValue::Int(idle_conns as i32),
+            JValue::Bool(if tls_tcp_split { 1 } else { 0 }),
+            JValue::Bool(if auto_evolve { 1 } else { 0 }),
         ],
     )
     .map_err(|e| format!("savePending: {}", e))?;

@@ -20,7 +20,21 @@ mod tun_helper;
 use go_client::{GoClientConfig, GoClientManager};
 use mihomo::MihomoManager;
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 include!(concat!(env!("OUT_DIR"), "/sidecar_hashes.rs"));
+
+#[cfg(not(target_os = "android"))]
+fn tunnel_socks_pass(conn_key: &str) -> String {
+    if conn_key.is_empty() {
+        return String::new();
+    }
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(conn_key.as_bytes());
+    format!("{:x}", h.finalize())
+}
 
 #[cfg(not(target_os = "android"))]
 fn sidecar_sha256(path: &std::path::Path) -> Option<String> {
@@ -149,6 +163,10 @@ struct AppSettings {
     ipv6_fallback: bool,
     #[serde(default)]
     ipv6_only: bool,
+    #[serde(default = "default_prewarm_conns")]
+    prewarm_conns: u32,
+    #[serde(default = "default_idle_conns")]
+    idle_conns: u32,
     #[serde(default = "default_tun")]
     tun_stack: String,
     #[serde(default = "default_true")]
@@ -189,6 +207,10 @@ struct AppSettings {
     mtu: u16,
     #[serde(default)]
     tls_fragment: bool,
+    #[serde(default)]
+    tls_tcp_split: bool,
+    #[serde(default = "default_true")]
+    auto_evolve: bool,
     #[serde(default = "default_true")]
     sub_auto_update: bool,
     #[serde(default)]
@@ -274,6 +296,17 @@ fn default_mtu() -> u16 {
     1500
 }
 
+const DEFAULT_PREWARM_CONNS: u32 = 2;
+const DEFAULT_IDLE_CONNS: u32 = 8;
+
+fn default_prewarm_conns() -> u32 {
+    DEFAULT_PREWARM_CONNS
+}
+
+fn default_idle_conns() -> u32 {
+    DEFAULT_IDLE_CONNS
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -287,6 +320,8 @@ impl Default for AppSettings {
             ipv6: true,
             ipv6_fallback: true,
             ipv6_only: false,
+            prewarm_conns: DEFAULT_PREWARM_CONNS,
+            idle_conns: DEFAULT_IDLE_CONNS,
             tun_stack: "Mixed".to_string(),
             hwid: true,
             auth_tip: true,
@@ -310,6 +345,8 @@ impl Default for AppSettings {
             dns_strategy: "fakeip".to_string(),
             mtu: 1500,
             tls_fragment: false,
+            tls_tcp_split: false,
+            auto_evolve: true,
             sub_auto_update: true,
             proxy_mode: default_proxy_mode(),
         }
@@ -320,6 +357,7 @@ struct AppState {
     mihomo: Mutex<MihomoManager>,
     go_client: Mutex<GoClientManager>,
     external_engine: std::sync::atomic::AtomicBool,
+    startup: std::sync::Arc<tokio::sync::Mutex<()>>,
 }
 
 fn settings_path(app: &tauri::AppHandle) -> PathBuf {
@@ -341,19 +379,20 @@ fn mihomo_config_path(app: &tauri::AppHandle) -> PathBuf {
 }
 
 #[tauri::command]
-fn get_app_settings(app: tauri::AppHandle) -> Result<AppSettings, String> {
-    let path = settings_path(&app);
-    if path.exists() {
-        let data = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        let settings: AppSettings = serde_json::from_str(&data).map_err(|e| e.to_string())?;
-        Ok(settings)
-    } else {
-        Ok(AppSettings::default())
+async fn get_app_settings(app: tauri::AppHandle) -> Result<AppSettings, String> {
+    load_app_settings(app).await
+}
+
+async fn load_app_settings(app: tauri::AppHandle) -> Result<AppSettings, String> {
+    match tokio::fs::read_to_string(settings_path(&app)).await {
+        Ok(data) => serde_json::from_str(&data).map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(AppSettings::default()),
+        Err(e) => Err(e.to_string()),
     }
 }
 
 #[tauri::command]
-fn save_app_setting(app: tauri::AppHandle, mut settings: AppSettings) -> Result<(), String> {
+async fn save_app_setting(app: tauri::AppHandle, mut settings: AppSettings) -> Result<(), String> {
     let path = settings_path(&app);
     if path.exists() {
         if let Ok(raw) = fs::read_to_string(&path) {
@@ -424,8 +463,8 @@ fn sync_autostart(app: &tauri::AppHandle, enabled: bool) -> Result<(), String> {
 const CONTROLLER_SECRET_BYTES: usize = 16;
 
 #[cfg(desktop)]
-fn ensure_controller_secret(app: &tauri::AppHandle) -> Result<(), String> {
-    let mut settings = get_app_settings(app.clone())?;
+async fn ensure_controller_secret(app: &tauri::AppHandle) -> Result<(), String> {
+    let mut settings = load_app_settings(app.clone()).await?;
     if !settings.secret.is_empty() {
         return Ok(());
     }
@@ -433,7 +472,9 @@ fn ensure_controller_secret(app: &tauri::AppHandle) -> Result<(), String> {
     getrandom::fill(&mut raw).map_err(|e| e.to_string())?;
     settings.secret = raw.iter().map(|b| format!("{b:02x}")).collect();
     let data = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
-    fs::write(settings_path(app), data).map_err(|e| e.to_string())
+    tokio::fs::write(settings_path(app), data)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 async fn wait_go_client_ready(
@@ -465,9 +506,10 @@ async fn connect(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<String, String> {
+    drop(state.startup.lock().await);
     #[cfg(target_os = "android")]
     {
-        let settings = get_app_settings(app.clone())?;
+        let settings = load_app_settings(app.clone()).await?;
         let rules_json = build_client_rules_json(&settings);
         let conn_key = settings.conn_key.clone();
         let vpn_dns = settings
@@ -488,10 +530,13 @@ async fn connect(
         let dns_strategy = settings.dns_strategy.clone();
         let mtu = settings.mtu;
         let tls_fragment = settings.tls_fragment;
+        let tls_tcp_split = settings.tls_tcp_split;
+        let auto_evolve = settings.auto_evolve;
         let auto_connect = settings.auto_connect;
         let tun_stack = settings.tun_stack_android.to_lowercase();
         let quic = settings.quic;
         let server_ipv6 = server_ipv6_mode(settings.ipv6_fallback, settings.ipv6_only);
+        let (prewarm_conns, idle_conns) = (settings.prewarm_conns, settings.idle_conns);
 
         let prepared = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
             whisp_vpn_android::service_intent::is_vpn_prepared,
@@ -520,6 +565,10 @@ async fn connect(
                     &tun_stack,
                     quic,
                     server_ipv6,
+                    prewarm_conns,
+                    idle_conns,
+                    tls_tcp_split,
+                    auto_evolve,
                 )
             }));
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
@@ -549,6 +598,10 @@ async fn connect(
                     &tun_stack,
                     quic,
                     server_ipv6,
+                    prewarm_conns,
+                    idle_conns,
+                    tls_tcp_split,
+                    auto_evolve,
                 )
             }))
         })
@@ -571,7 +624,7 @@ async fn connect(
     }
 
     #[allow(unreachable_code)]
-    let settings = get_app_settings(app.clone())?;
+    let settings = load_app_settings(app.clone()).await?;
 
     if settings.conn_key.is_empty() {
         return Err("Connection key is required (whispera://...)".to_string());
@@ -614,8 +667,12 @@ async fn connect(
                 hwid: settings.hwid,
                 tls_fingerprint: &settings.tls_fingerprint,
                 tls_fragment: settings.tls_fragment,
+                tls_tcp_split: settings.tls_tcp_split,
+                auto_evolve: settings.auto_evolve,
                 ipv6_fallback: settings.ipv6_fallback,
                 ipv6_only: settings.ipv6_only,
+                prewarm_conns: settings.prewarm_conns,
+                idle_conns: settings.idle_conns,
                 split_rules: &build_client_rules_json(&settings),
             })
             .map_err(|e| {
@@ -647,6 +704,7 @@ async fn connect(
         });
     }
 
+    let tunnel_pass = tunnel_socks_pass(&settings.conn_key);
     let mihomo_config = mihomo::generate_config(&mihomo::MihomoConfig {
         socks_addr: &socks_addr,
         server_host: &server_host_from_key(&settings.conn_key),
@@ -668,6 +726,7 @@ async fn connect(
         secret: &settings.secret,
         kill_switch: settings.kill_switch,
         vpn_dns: &settings.vpn_dns,
+        tunnel_socks_pass: &tunnel_pass,
     });
     fs::write(&config_path, &mihomo_config).map_err(|e| e.to_string())?;
 
@@ -686,6 +745,7 @@ async fn disconnect(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<String, String> {
+    drop(state.startup.lock().await);
     #[cfg(target_os = "android")]
     {
         let _ = &app;
@@ -715,7 +775,7 @@ async fn disconnect(
 static LAST_STATUS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[tauri::command]
-fn get_status(state: tauri::State<AppState>) -> Result<bool, String> {
+async fn get_status(state: tauri::State<'_, AppState>) -> Result<bool, String> {
     #[cfg(target_os = "android")]
     {
         let _ = state;
@@ -729,8 +789,8 @@ fn get_status(state: tauri::State<AppState>) -> Result<bool, String> {
     #[allow(unreachable_code)]
     {
         // Connect and disconnect hold these locks, sometimes across a UAC
-        // prompt. This command runs on the UI thread, so it reports the last
-        // known answer instead of waiting for them.
+        // prompt, so this reports the last known answer instead of waiting
+        // for them.
         let last = std::sync::atomic::Ordering::Relaxed;
         let Ok(mut mihomo) = state.mihomo.try_lock() else {
             return Ok(LAST_STATUS.load(last));
@@ -750,7 +810,7 @@ fn get_status(state: tauri::State<AppState>) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn get_tunnel_state() -> serde_json::Value {
+async fn get_tunnel_state() -> serde_json::Value {
     match go_client::tunnel_state() {
         Some(t) => serde_json::json!({
             "known": true,
@@ -778,7 +838,7 @@ struct SystemInfoResponse {
 }
 
 #[tauri::command]
-fn get_system_info(app: tauri::AppHandle) -> Result<SystemInfoResponse, String> {
+async fn get_system_info(app: tauri::AppHandle) -> Result<SystemInfoResponse, String> {
     #[cfg(target_os = "android")]
     let os_info = format!("Android ({})", std::env::consts::ARCH);
     #[cfg(not(target_os = "android"))]
@@ -832,7 +892,7 @@ fn is_elevated() -> bool {
 }
 
 #[tauri::command]
-fn open_config_dir(app: tauri::AppHandle) -> Result<(), String> {
+async fn open_config_dir(app: tauri::AppHandle) -> Result<(), String> {
     let dir = app
         .path()
         .app_config_dir()
@@ -862,6 +922,40 @@ fn open_config_dir(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+async fn reset_policy_cache(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    let dir = {
+        let _ = &app;
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("whispera")
+    };
+    #[cfg(target_os = "android")]
+    let dir = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir());
+    #[cfg(all(not(target_os = "windows"), not(target_os = "android")))]
+    let dir = {
+        let _ = &app;
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join(".whispera")
+    };
+    for name in ["policy-online.json", "genes.json"] {
+        let p = dir.join(name);
+        if let Err(e) = fs::remove_file(&p) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                return Err(e.to_string());
+            }
+        }
+    }
+    Ok(())
+}
+
 fn validate_external_url(url: &str) -> Result<(), String> {
     if url.len() > 2048 {
         return Err("url too long".into());
@@ -883,7 +977,7 @@ fn validate_external_url(url: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn read_clipboard_text() -> String {
+async fn read_clipboard_text() -> String {
     #[cfg(target_os = "android")]
     {
         return whisp_vpn_android::service_intent::read_clipboard().unwrap_or_default();
@@ -895,7 +989,7 @@ fn read_clipboard_text() -> String {
 }
 
 #[tauri::command]
-fn open_url(url: String) -> Result<(), String> {
+async fn open_url(url: String) -> Result<(), String> {
     validate_external_url(&url)?;
 
     #[cfg(target_os = "android")]
@@ -928,8 +1022,8 @@ fn open_url(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn get_routing_rules(app: tauri::AppHandle) -> Result<Vec<RoutingRule>, String> {
-    let settings = get_app_settings(app)?;
+async fn get_routing_rules(app: tauri::AppHandle) -> Result<Vec<RoutingRule>, String> {
+    let settings = load_app_settings(app).await?;
     Ok(settings.routing_rules)
 }
 
@@ -942,7 +1036,7 @@ fn mihomo_is_idle(app: &tauri::AppHandle) -> bool {
 #[tauri::command]
 async fn save_routing_rules(app: tauri::AppHandle, rules: Vec<RoutingRule>) -> Result<(), String> {
     let path = settings_path(&app);
-    let mut settings = get_app_settings(app.clone())?;
+    let mut settings = load_app_settings(app.clone()).await?;
     settings.routing_rules = rules;
     let data = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
     fs::write(&path, &data).map_err(|e| e.to_string())?;
@@ -968,6 +1062,7 @@ async fn save_routing_rules(app: tauri::AppHandle, rules: Vec<RoutingRule>) -> R
             action: r.action.clone(),
         });
     }
+    let tunnel_pass = tunnel_socks_pass(&settings.conn_key);
     let mihomo_config = mihomo::generate_config(&mihomo::MihomoConfig {
         socks_addr: &socks_addr,
         server_host: &server_host_from_key(&settings.conn_key),
@@ -989,6 +1084,7 @@ async fn save_routing_rules(app: tauri::AppHandle, rules: Vec<RoutingRule>) -> R
         secret: &settings.secret,
         kill_switch: settings.kill_switch,
         vpn_dns: &settings.vpn_dns,
+        tunnel_socks_pass: &tunnel_pass,
     });
     fs::write(&config_path, &mihomo_config).map_err(|e| e.to_string())?;
 
@@ -1035,7 +1131,7 @@ fn go_client_log_path() -> Option<std::path::PathBuf> {
 // connection state, then rebases the incremental offset to EOF so subsequent
 // get_vpn_log polls don't re-deliver the same lines.
 #[tauri::command]
-fn read_vpn_log_history() -> Vec<String> {
+async fn read_vpn_log_history() -> Vec<String> {
     {
         use std::io::{Read, Seek, SeekFrom};
         let Some(path) = go_client_log_path() else {
@@ -1078,7 +1174,7 @@ fn read_vpn_log_history() -> Vec<String> {
 }
 
 #[tauri::command]
-fn get_vpn_log() -> Vec<String> {
+async fn get_vpn_log() -> Vec<String> {
     {
         use std::io::{Read, Seek, SeekFrom};
         let Some(path) = go_client_log_path() else {
@@ -1117,7 +1213,7 @@ fn get_vpn_log() -> Vec<String> {
 }
 
 #[tauri::command]
-fn clear_vpn_log() -> Result<(), String> {
+async fn clear_vpn_log() -> Result<(), String> {
     let Some(path) = go_client_log_path() else {
         return Ok(());
     };
@@ -1133,15 +1229,15 @@ fn clear_vpn_log() -> Result<(), String> {
 }
 
 #[tauri::command]
-fn get_blocklist(app: tauri::AppHandle) -> Result<Vec<RoutingRule>, String> {
-    let settings = get_app_settings(app)?;
+async fn get_blocklist(app: tauri::AppHandle) -> Result<Vec<RoutingRule>, String> {
+    let settings = load_app_settings(app).await?;
     Ok(settings.blocklist)
 }
 
 #[tauri::command]
 async fn save_blocklist(app: tauri::AppHandle, rules: Vec<RoutingRule>) -> Result<(), String> {
     let path = settings_path(&app);
-    let mut settings = get_app_settings(app.clone())?;
+    let mut settings = load_app_settings(app.clone()).await?;
     settings.blocklist = rules;
     let data = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
     fs::write(&path, &data).map_err(|e| e.to_string())?;
@@ -1167,6 +1263,7 @@ async fn save_blocklist(app: tauri::AppHandle, rules: Vec<RoutingRule>) -> Resul
             action: r.action.clone(),
         });
     }
+    let tunnel_pass = tunnel_socks_pass(&settings.conn_key);
     let mihomo_config = mihomo::generate_config(&mihomo::MihomoConfig {
         socks_addr: &socks_addr,
         server_host: &server_host_from_key(&settings.conn_key),
@@ -1188,6 +1285,7 @@ async fn save_blocklist(app: tauri::AppHandle, rules: Vec<RoutingRule>) -> Resul
         secret: &settings.secret,
         kill_switch: settings.kill_switch,
         vpn_dns: &settings.vpn_dns,
+        tunnel_socks_pass: &tunnel_pass,
     });
     fs::write(&config_path, &mihomo_config).map_err(|e| e.to_string())?;
 
@@ -1398,7 +1496,7 @@ async fn fetch_sub_url(url: &str) -> Result<SubscriptionEntry, String> {
 }
 
 #[tauri::command]
-fn get_subscriptions(app: tauri::AppHandle) -> Vec<SubscriptionEntry> {
+async fn get_subscriptions(app: tauri::AppHandle) -> Vec<SubscriptionEntry> {
     load_subs(&app)
 }
 
@@ -1425,7 +1523,7 @@ async fn add_subscription(
 }
 
 #[tauri::command]
-fn import_subscriptions(
+async fn import_subscriptions(
     app: tauri::AppHandle,
     entries: Vec<SubscriptionEntry>,
 ) -> Result<Vec<SubscriptionEntry>, String> {
@@ -1474,7 +1572,7 @@ async fn refresh_subscription(
 }
 
 #[tauri::command]
-fn delete_subscription(app: tauri::AppHandle, id: String) -> Result<(), String> {
+async fn delete_subscription(app: tauri::AppHandle, id: String) -> Result<(), String> {
     let mut subs = load_subs(&app);
     subs.retain(|s| s.id != id);
     save_subs(&app, &subs);
@@ -1482,7 +1580,11 @@ fn delete_subscription(app: tauri::AppHandle, id: String) -> Result<(), String> 
 }
 
 #[tauri::command]
-fn rename_subscription(app: tauri::AppHandle, id: String, name: String) -> Result<(), String> {
+async fn rename_subscription(
+    app: tauri::AppHandle,
+    id: String,
+    name: String,
+) -> Result<(), String> {
     let mut subs = load_subs(&app);
     let idx = subs.iter().position(|s| s.id == id).ok_or("not found")?;
     subs[idx].name = name;
@@ -1491,7 +1593,7 @@ fn rename_subscription(app: tauri::AppHandle, id: String, name: String) -> Resul
 }
 
 #[tauri::command]
-fn delete_sub_key(
+async fn delete_sub_key(
     app: tauri::AppHandle,
     id: String,
     index: usize,
@@ -1580,7 +1682,7 @@ fn server_host_from_key(key: &str) -> String {
 }
 
 #[tauri::command]
-fn vpn_lockdown() -> bool {
+async fn vpn_lockdown() -> bool {
     #[cfg(target_os = "android")]
     {
         return std::panic::catch_unwind(whisp_vpn_android::service_intent::is_lockdown_enabled)
@@ -1592,7 +1694,7 @@ fn vpn_lockdown() -> bool {
 }
 
 #[tauri::command]
-fn open_vpn_settings() -> Result<(), String> {
+async fn open_vpn_settings() -> Result<(), String> {
     #[cfg(target_os = "android")]
     {
         std::panic::catch_unwind(whisp_vpn_android::service_intent::open_vpn_settings)
@@ -1604,7 +1706,7 @@ fn open_vpn_settings() -> Result<(), String> {
 }
 
 #[tauri::command]
-fn set_app_language(lang: String) -> Result<(), String> {
+async fn set_app_language(lang: String) -> Result<(), String> {
     #[cfg(target_os = "android")]
     {
         std::panic::catch_unwind(move || whisp_vpn_android::service_intent::set_language(&lang))
@@ -1848,7 +1950,7 @@ fn macos_processes(ps_output: &str) -> Vec<ProcessInfo> {
 }
 
 #[tauri::command]
-fn list_processes() -> Result<Vec<ProcessInfo>, String> {
+async fn list_processes() -> Result<Vec<ProcessInfo>, String> {
     let mut result = Vec::new();
 
     #[cfg(target_os = "android")]
@@ -2378,29 +2480,42 @@ pub fn run() {
             mihomo: Mutex::new(MihomoManager::new(mihomo_path)),
             go_client: Mutex::new(GoClientManager::new(go_client_path)),
             external_engine: std::sync::atomic::AtomicBool::new(false),
+            startup: std::sync::Arc::new(tokio::sync::Mutex::new(())),
         })
         .setup(|app| {
             let _ = &app;
             #[cfg(desktop)]
             {
-                let state: tauri::State<AppState> = app.state();
-                if let Ok(gc) = state.go_client.lock() {
-                    gc.kill_all_by_name();
-                }
-                if let Ok(m) = state.mihomo.lock() {
-                    m.kill_all_by_name();
-                }
-                restore_system_proxy(app.handle());
-                #[allow(clippy::drop_non_drop)]
-                drop(state);
-                if let Err(e) = ensure_controller_secret(app.handle()) {
-                    eprintln!("[secret] {e}");
-                }
-                if let Ok(settings) = get_app_settings(app.handle().clone()) {
-                    if let Err(e) = sync_autostart(app.handle(), settings.auto_connect) {
-                        eprintln!("[autostart] {e}");
+                let starting = app
+                    .state::<AppState>()
+                    .startup
+                    .clone()
+                    .try_lock_owned()
+                    .ok();
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let cleanup = handle.clone();
+                    let _ = tauri::async_runtime::spawn_blocking(move || {
+                        let state: tauri::State<AppState> = cleanup.state();
+                        if let Ok(gc) = state.go_client.lock() {
+                            gc.kill_all_by_name();
+                        }
+                        if let Ok(m) = state.mihomo.lock() {
+                            m.kill_all_by_name();
+                        }
+                        restore_system_proxy(&cleanup);
+                    })
+                    .await;
+                    if let Err(e) = ensure_controller_secret(&handle).await {
+                        eprintln!("[secret] {e}");
                     }
-                }
+                    if let Ok(settings) = load_app_settings(handle.clone()).await {
+                        if let Err(e) = sync_autostart(&handle, settings.auto_connect) {
+                            eprintln!("[autostart] {e}");
+                        }
+                    }
+                    drop(starting);
+                });
             }
             #[cfg(target_os = "android")]
             {
@@ -2465,6 +2580,7 @@ pub fn run() {
             get_tunnel_state,
             get_system_info,
             open_config_dir,
+            reset_policy_cache,
             open_url,
             get_routing_rules,
             save_routing_rules,

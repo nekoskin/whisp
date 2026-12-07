@@ -44,6 +44,8 @@ interface AppSettings {
   ipv6: boolean;
   ipv6_fallback?: boolean;
   ipv6_only?: boolean;
+  prewarm_conns?: number;
+  idle_conns?: number;
   tun_stack: string;
   hwid: boolean;
   auth_tip: boolean;
@@ -66,6 +68,8 @@ interface AppSettings {
   dns_strategy?: string;
   mtu?: number;
   tls_fragment?: boolean;
+  tls_tcp_split?: boolean;
+  auto_evolve?: boolean;
   sub_auto_update?: boolean;
   proxy_mode?: string;
 }
@@ -113,6 +117,7 @@ const i18n: Record<Lang, Record<string, string>> = {
     theme: "Тема ", dark: "Тёмная", auto: "Белая", dnsRedirect: "DNS перенаправление ",
     ipv6Label: "IPv6 ", secretLabel: "Secret ", copy: "Копировать",
     ipv6FallbackLabel: "IPv6, если IPv4 сервера недоступен ", ipv6OnlyLabel: "К серверу только по IPv6 ",
+    prewarmConnsLabel: "Готовые соединения", prewarmConnsHint: "Открываются заранее, только в сетях, где соединения замораживают после 16 КБ (0 = выкл.)", idleConnsLabel: "Соединения для повторного использования", idleConnsHint: "Остаются открытыми после загрузки сайта для следующих (0 = закрывать каждое)",
     autostart: "Автозапуск ",
     config: "Конфиг ", open: "Открыть", update: "Обновить ",
     openRepo: "Открыть репо", checkUpdates: "Проверить обновления", checking: "Проверка",
@@ -177,7 +182,15 @@ const i18n: Record<Lang, Record<string, string>> = {
     quicLabel: "Разрешить QUIC",
     pingModeLabel: "Способ проверки",
     mtuLabel: "MTU",
-    tlsFragment: "Фрагментация TLS",
+    tlsFragment: "Фрагментация ClientHello",
+    fragOff: "Выкл",
+    fragRecord: "TLS-записи",
+    fragTcp: "TCP-сплит",
+    tlsTcpSplitHint: "TLS-записи или чистый TCP-сплит без лишних TLS-заголовков",
+    autoEvolve: "Авто-эволюция обхода",
+    autoEvolveHint: "При блокировке подбирает новые формы ClientHello и запоминает рабочий обход",
+    resetPolicy: "Сбросить память обхода",
+    resetPolicyDone: "Память обхода очищена",
     isp: "Провайдер",
     dnsService: "Сервис", dnsPrimary: "Основной", dnsSecondary: "Дополнительный", dnsCustom: "Свой", dnsCustomHint: "IP или https://…",
     bypassMode: "Режим обхода",
@@ -221,6 +234,7 @@ const i18n: Record<Lang, Record<string, string>> = {
     theme: "Theme ", dark: "Dark", auto: "Light", dnsRedirect: "DNS redirect ",
     ipv6Label: "IPv6 ", secretLabel: "Secret ", copy: "Copy",
     ipv6FallbackLabel: "IPv6 if the server's IPv4 is blocked ", ipv6OnlyLabel: "Server over IPv6 only ",
+    prewarmConnsLabel: "Ready connections", prewarmConnsHint: "Opened ahead of time, only on networks that freeze connections after 16 KB (0 = off)", idleConnsLabel: "Reusable connections", idleConnsHint: "Kept open after a site loads, for the next one (0 = close each)",
     autostart: "Autostart ",
     config: "Config ", open: "Open", update: "Update ",
     openRepo: "Open repo", checkUpdates: "Check updates", checking: "Checking",
@@ -285,7 +299,15 @@ const i18n: Record<Lang, Record<string, string>> = {
     quicLabel: "Allow QUIC",
     pingModeLabel: "Check method",
     mtuLabel: "MTU",
-    tlsFragment: "TLS fragmentation",
+    tlsFragment: "ClientHello fragmentation",
+    fragOff: "Off",
+    fragRecord: "TLS records",
+    fragTcp: "TCP split",
+    tlsTcpSplitHint: "TLS record split or pure TCP split without extra headers",
+    autoEvolve: "Auto-evolve bypass",
+    autoEvolveHint: "Evolves new ClientHello shapes automatically when standard arms are blocked",
+    resetPolicy: "Reset bypass memory",
+    resetPolicyDone: "Bypass memory cleared",
     isp: "ISP",
     dnsService: "Service", dnsPrimary: "Primary", dnsSecondary: "Secondary", dnsCustom: "Custom", dnsCustomHint: "IP or https://…",
     bypassMode: "Bypass Mode",
@@ -329,6 +351,7 @@ const i18n: Record<Lang, Record<string, string>> = {
     theme: "主题", dark: "深色", auto: "浅色", dnsRedirect: "DNS重定向",
     ipv6Label: "IPv6", secretLabel: "密钥", copy: "复制",
     ipv6FallbackLabel: "服务器 IPv4 被封时改用 IPv6", ipv6OnlyLabel: "仅通过 IPv6 连接服务器",
+    prewarmConnsLabel: "预备连接", prewarmConnsHint: "仅在 16 KB 后冻结连接的网络中提前打开（0 = 关闭）", idleConnsLabel: "可复用连接", idleConnsHint: "网站加载后保持打开以供下一个使用（0 = 每次关闭）",
     autostart: "自动启动",
     config: "配置", open: "打开", update: "更新",
     openRepo: "打开仓库", checkUpdates: "检查更新", checking: "检查中",
@@ -393,7 +416,15 @@ const i18n: Record<Lang, Record<string, string>> = {
     quicLabel: "允许 QUIC",
     pingModeLabel: "检测方式",
     mtuLabel: "MTU",
-    tlsFragment: "TLS 分片",
+    tlsFragment: "ClientHello 分片",
+    fragOff: "关闭",
+    fragRecord: "TLS 记录",
+    fragTcp: "TCP 分段",
+    tlsTcpSplitHint: "TLS 记录分片或仅按 TCP 分段发送",
+    autoEvolve: "自动进化绕过",
+    autoEvolveHint: "标准模式被拦截时自动探索并记住可用绕过方案",
+    resetPolicy: "重置绕过缓存",
+    resetPolicyDone: "绕过缓存已清除",
     isp: "运营商",
     dnsService: "服务", dnsPrimary: "主要", dnsSecondary: "备用", dnsCustom: "自定义", dnsCustomHint: "IP 或 https://…",
     bypassMode: "绕过模式",
@@ -437,6 +468,7 @@ const i18n: Record<Lang, Record<string, string>> = {
     theme: "پوسته", dark: "تیره", auto: "روشن", dnsRedirect: "هدایت DNS",
     ipv6Label: "IPv6", secretLabel: "رمز", copy: "کپی",
     ipv6FallbackLabel: "IPv6 در صورت مسدود بودن IPv4 سرور", ipv6OnlyLabel: "اتصال به سرور فقط با IPv6",
+    prewarmConnsLabel: "اتصال‌های آماده", prewarmConnsHint: "فقط در شبکه‌هایی که اتصال را پس از ۱۶ کیلوبایت متوقف می‌کنند، از قبل باز می‌شوند (۰ = خاموش)", idleConnsLabel: "اتصال‌های قابل استفاده مجدد", idleConnsHint: "پس از بارگذاری سایت برای بعدی باز می‌مانند (۰ = بستن هر کدام)",
     autostart: "شروع خودکار",
     config: "پیکربندی", open: "باز کردن", update: "بروزرسانی",
     openRepo: "باز کردن مخزن", checkUpdates: "بررسی بروزرسانی", checking: "در حال بررسی",
@@ -501,7 +533,15 @@ const i18n: Record<Lang, Record<string, string>> = {
     quicLabel: "اجازه QUIC",
     pingModeLabel: "روش بررسی",
     mtuLabel: "MTU",
-    tlsFragment: "قطعه‌قطعه‌سازی TLS",
+    tlsFragment: "قطعه‌قطعه‌سازی ClientHello",
+    fragOff: "خاموش",
+    fragRecord: "رکورد TLS",
+    fragTcp: "تقسیم TCP",
+    tlsTcpSplitHint: "تقسیم رکورد TLS یا تقسیم خالص TCP بدون هدر اضافی",
+    autoEvolve: "تکامل خودکار دورزدن",
+    autoEvolveHint: "در صورت مسدودی، شکل جدید ClientHello را پیدا و ذخیره می‌کند",
+    resetPolicy: "پاک کردن حافظه دورزدن",
+    resetPolicyDone: "حافظه دورزدن پاک شد",
     isp: "ISP",
     dnsService: "سرویس", dnsPrimary: "اصلی", dnsSecondary: "پشتیبان", dnsCustom: "سفارشی", dnsCustomHint: "IP یا https://…",
     bypassMode: "حالت دور زدن",
@@ -563,7 +603,7 @@ let settings: AppSettings = {
   conn_key: "", auto_connect: false, theme: "dark", mihomo_port: 9887,
   socks_addr: "127.0.0.1", kill_switch: false, dns_redirect: false,
   ipv6: true, tun_stack: "Mixed", tun_stack_android: "gvisor", quic: false, ping_mode: "tcp", hwid: true, auth_tip: true, secret: "",
-  dns_strategy: "fakeip", mtu: 1500, tls_fragment: false, sub_auto_update: true, proxy_mode: "tun",
+  dns_strategy: "fakeip", mtu: 1500, tls_fragment: false, tls_tcp_split: false, auto_evolve: true, sub_auto_update: true, proxy_mode: "tun",
 };
 
 let profiles: Profile[] = [];
@@ -2248,6 +2288,20 @@ function updatesSection(): string {
 
 const COLUMN_VALUE = ` style="flex-direction:column;align-items:stretch;gap:6px"`;
 
+const DEFAULT_PREWARM_CONNS = 2;
+const DEFAULT_IDLE_CONNS = 8;
+const MAX_PREWARM_CONNS = 8;
+const MAX_IDLE_CONNS = 32;
+
+function countField(id: string, value: number, max: number): string {
+  return `<input type="number" id="${id}" min="0" max="${max}" value="${value}" style="width:80px;box-sizing:border-box;text-align:right"/>`;
+}
+
+function connsRows(): string {
+  return row(t("prewarmConnsLabel"), countField("set-prewarm-conns", settings.prewarm_conns ?? DEFAULT_PREWARM_CONNS, MAX_PREWARM_CONNS), t("prewarmConnsHint"))
+    + row(t("idleConnsLabel"), countField("set-idle-conns", settings.idle_conns ?? DEFAULT_IDLE_CONNS, MAX_IDLE_CONNS), t("idleConnsHint"));
+}
+
 function renderSettings(): string {
   const vpnDnsVal = settings.vpn_dns || "1.1.1.1";
   const vpnDnsPills = pills("data-vpndns", vpnDnsVal, [
@@ -2258,6 +2312,8 @@ function renderSettings(): string {
   ], ` style="flex-wrap:wrap;gap:4px"`);
   const themePills = pills("data-theme", settings.theme || "", [["dark", t("dark")], ["auto", t("auto")]]);
   const pingPills = pills("data-pingmode", settings.ping_mode || "tcp", [["tcp", "TCP"], ["get", "GET"], ["head", "HEAD"], ["icmp", "ICMP"]]);
+  const fragMode = settings.tls_tcp_split ? "tcp" : (settings.tls_fragment ? "record" : "off");
+  const fragPills = pills("data-fragmode", fragMode, [["off", t("fragOff")], ["record", t("fragRecord")], ["tcp", t("fragTcp")]]);
 
   if (isAndroid) {
     return `<div class="page-header"><h2 class="page-title">${t("settings")}</h2></div>
@@ -2267,10 +2323,13 @@ function renderSettings(): string {
       ${row(t("dnsMode"), pills("data-dnsmode", settings.dns_mode || "tcp", [["udp", "UDP"], ["tcp", "TCP"], ["doh", "DoH"]]))}
       ${row(t("dnsStrategy"), pills("data-dnsstrategy", settings.dns_strategy || "fakeip", [["fakeip", t("dnsFakeip")], ["local", t("dnsLocal")]]))}
       ${row(t("mtuLabel"), `<input type="number" id="set-mtu" min="576" max="9000" value="${settings.mtu ?? 1500}" style="width:80px;box-sizing:border-box;text-align:right"/>`)}
-      ${row(t("tlsFragment"), toggleBox("set-tls-fragment", !!settings.tls_fragment))}
+      ${row(t("tlsFragment"), fragPills, t("tlsTcpSplitHint"))}
+      ${row(t("autoEvolve"), toggleBox("set-auto-evolve", settings.auto_evolve !== false), t("autoEvolveHint"))}
+      ${row(t("resetPolicy"), `<button class="btn-sm" id="btn-reset-policy">${t("resetPolicy")}</button>`)}
       ${row(t("ipv6Label"), toggleBox("set-ipv6", !!settings.ipv6))}
       ${row(t("ipv6FallbackLabel"), toggleBox("set-ipv6-fallback", settings.ipv6_fallback !== false))}
       ${row(t("ipv6OnlyLabel"), toggleBox("set-ipv6-only", !!settings.ipv6_only))}
+      ${connsRows()}
       ${row(t("tunStackLabel"), pills("data-tunstack", settings.tun_stack_android || "gvisor", [["gvisor", "gVisor"], ["system", "System"], ["mixed", "Mixed"]]))}
       ${row(t("quicLabel"), toggleBox("set-quic", !!settings.quic))}
       ${row(t("killSwitchLabel"),
@@ -2306,9 +2365,13 @@ function renderSettings(): string {
           + `<span class="setting-hint">${t("dnsCommaSep")}</span>`,
           "", ` style="flex-direction:column;align-items:stretch;gap:4px"`)}
       ${row(t("vpnDns"), dnsPicker("set-vpn-dns", vpnDnsVal, "1.1.1.1:53"), "", COLUMN_VALUE)}
+      ${row(t("tlsFragment"), fragPills, t("tlsTcpSplitHint"))}
+      ${row(t("autoEvolve"), toggleBox("set-auto-evolve", settings.auto_evolve !== false), t("autoEvolveHint"))}
+      ${row(t("resetPolicy"), `<button class="btn-sm" id="btn-reset-policy">${t("resetPolicy")}</button>`)}
       ${row(t("ipv6Label"), toggleBox("set-ipv6", !!settings.ipv6))}
       ${row(t("ipv6FallbackLabel"), toggleBox("set-ipv6-fallback", settings.ipv6_fallback !== false))}
       ${row(t("ipv6OnlyLabel"), toggleBox("set-ipv6-only", !!settings.ipv6_only))}
+      ${connsRows()}
       ${row(t("bypassMode"), toggleBox("set-bypass-ru", settings.bypass_ru !== false), t("bypassModeHint"))}
       ${row(t("secretLabel"), `<span class="secret-value">${settings.secret}</span><button class="btn-sm" id="btn-copy-secret">${t("copy")}</button>`)}
       ${socksAuthRow()}
@@ -2378,10 +2441,36 @@ function bindSettingsEvents(): void {
     persistSettings();
     if (isConnected) showToast(t("reconnectToApply"), "info", 3000);
   });
-  (document.getElementById("set-tls-fragment") as HTMLInputElement)?.addEventListener("change", function () {
-    settings.tls_fragment = this.checked;
+  const bindCount = (id: string, key: "prewarm_conns" | "idle_conns", max: number, fallback: number) =>
+    (document.getElementById(id) as HTMLInputElement)?.addEventListener("change", function () {
+      const v = parseInt(this.value, 10);
+      settings[key] = Number.isFinite(v) ? Math.min(max, Math.max(0, v)) : fallback;
+      this.value = String(settings[key]);
+      persistSettings();
+      if (isConnected) showToast(t("reconnectToApply"), "info", 3000);
+    });
+  bindCount("set-prewarm-conns", "prewarm_conns", MAX_PREWARM_CONNS, DEFAULT_PREWARM_CONNS);
+  bindCount("set-idle-conns", "idle_conns", MAX_IDLE_CONNS, DEFAULT_IDLE_CONNS);
+  document.querySelectorAll<HTMLElement>(".pill-btn[data-fragmode]").forEach(el => el.addEventListener("click", () => {
+    const mode = el.dataset.fragmode || "off";
+    settings.tls_fragment = mode === "record";
+    settings.tls_tcp_split = mode === "tcp";
     persistSettings();
     if (isConnected) showToast(t("reconnectToApply"), "info", 3000);
+    renderPage();
+  }));
+  (document.getElementById("set-auto-evolve") as HTMLInputElement)?.addEventListener("change", function () {
+    settings.auto_evolve = this.checked;
+    persistSettings();
+    if (isConnected) showToast(t("reconnectToApply"), "info", 3000);
+  });
+  document.getElementById("btn-reset-policy")?.addEventListener("click", async () => {
+    try {
+      await invoke("reset_policy_cache");
+      showToast(t("resetPolicyDone"), "info", 2500);
+    } catch (e) {
+      showToast(String(e), "error", 3000);
+    }
   });
   (document.getElementById("set-quic") as HTMLInputElement)?.addEventListener("change", function () {
     settings.quic = this.checked;

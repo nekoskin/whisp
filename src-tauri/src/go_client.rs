@@ -45,8 +45,12 @@ pub struct GoClientConfig<'a> {
     pub tls_fingerprint: &'a str,
     pub split_rules: &'a str,
     pub tls_fragment: bool,
+    pub tls_tcp_split: bool,
+    pub auto_evolve: bool,
     pub ipv6_fallback: bool,
     pub ipv6_only: bool,
+    pub prewarm_conns: u32,
+    pub idle_conns: u32,
 }
 
 fn is_forceable_fingerprint(v: &str) -> bool {
@@ -158,10 +162,14 @@ impl GoClientManager {
         if is_forceable_fingerprint(cfg.tls_fingerprint) {
             args.push_str(&format!(" -force-fingerprint {}", cfg.tls_fingerprint));
         }
-        // The toggle only ever reached Android; on the desktop the switch sat
-        // in the UI doing nothing while fragmentation stayed on.
-        if !cfg.tls_fragment {
+        if !cfg.tls_fragment && !cfg.tls_tcp_split {
             args.push_str(" -hello-frag=false");
+        }
+        if cfg.tls_tcp_split {
+            args.push_str(" -hello-tcp-split=true");
+        }
+        if !cfg.auto_evolve {
+            args.push_str(" -auto-evolve=false");
         }
         if !cfg.ipv6_fallback {
             args.push_str(" -ipv6-fallback=false");
@@ -169,6 +177,10 @@ impl GoClientManager {
         if cfg.ipv6_only {
             args.push_str(" -ipv6-only");
         }
+        args.push_str(&format!(
+            " -prewarm-conns {} -idle-conns {}",
+            cfg.prewarm_conns, cfg.idle_conns
+        ));
         args.push_str(&policy_trainer_args());
 
         args.push_str(&format!(
@@ -328,8 +340,14 @@ impl GoClientManager {
         if is_forceable_fingerprint(cfg.tls_fingerprint) {
             cmd.arg("-force-fingerprint").arg(cfg.tls_fingerprint);
         }
-        if !cfg.tls_fragment {
+        if !cfg.tls_fragment && !cfg.tls_tcp_split {
             cmd.arg("-hello-frag=false");
+        }
+        if cfg.tls_tcp_split {
+            cmd.arg("-hello-tcp-split=true");
+        }
+        if !cfg.auto_evolve {
+            cmd.arg("-auto-evolve=false");
         }
         if !cfg.ipv6_fallback {
             cmd.arg("-ipv6-fallback=false");
@@ -337,6 +355,10 @@ impl GoClientManager {
         if cfg.ipv6_only {
             cmd.arg("-ipv6-only");
         }
+        cmd.arg("-prewarm-conns")
+            .arg(cfg.prewarm_conns.to_string())
+            .arg("-idle-conns")
+            .arg(cfg.idle_conns.to_string());
 
         let log_path = std::env::temp_dir().join("whispera-go-client.log");
         cmd.arg("-log-file").arg(&log_path);

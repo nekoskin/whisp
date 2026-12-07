@@ -31,6 +31,10 @@ object WhispVpnPrep {
     @Volatile private var pendingTunStack: String = "gvisor"
     @Volatile private var pendingQuic: Boolean = false
     @Volatile private var pendingServerIpv6: String = "auto"
+    @Volatile private var pendingPrewarmConns: Int = WhispVpnService.DEFAULT_PREWARM_CONNS
+    @Volatile private var pendingIdleConns: Int = WhispVpnService.DEFAULT_IDLE_CONNS
+    @Volatile private var pendingTlsTcpSplit: Boolean = false
+    @Volatile private var pendingAutoEvolve: Boolean = true
 
     @JvmStatic fun setActivity(a: Activity?) { currentActivity = a }
 
@@ -53,7 +57,7 @@ object WhispVpnPrep {
         }
     }
 
-    @JvmStatic fun savePending(rulesJson: String, connKey: String, vpnDns: String, ipv6: Boolean, hwid: Boolean, tlsFingerprint: String, mixedPort: Int, allowLan: Boolean, socksUser: String, socksPass: String, dnsMode: String, dnsStrategy: String, mtu: Int, tlsFragment: Boolean, autoConnect: Boolean, tunStack: String, quic: Boolean, serverIpv6: String) {
+    @JvmStatic fun savePending(rulesJson: String, connKey: String, vpnDns: String, ipv6: Boolean, hwid: Boolean, tlsFingerprint: String, mixedPort: Int, allowLan: Boolean, socksUser: String, socksPass: String, dnsMode: String, dnsStrategy: String, mtu: Int, tlsFragment: Boolean, autoConnect: Boolean, tunStack: String, quic: Boolean, serverIpv6: String, prewarmConns: Int, idleConns: Int, tlsTcpSplit: Boolean, autoEvolve: Boolean) {
         pendingRulesJson = rulesJson
         pendingConnKey   = connKey
         pendingVpnDns    = vpnDns.ifEmpty { "1.1.1.1" }
@@ -72,6 +76,10 @@ object WhispVpnPrep {
         pendingTunStack  = if (tunStack in listOf("system", "gvisor", "mixed")) tunStack else "gvisor"
         pendingQuic      = quic
         pendingServerIpv6 = serverIpv6
+        pendingPrewarmConns = prewarmConns
+        pendingIdleConns = idleConns
+        pendingTlsTcpSplit = tlsTcpSplit
+        pendingAutoEvolve = autoEvolve
         hasPending       = true
         Log.d("WhispVpnPrep", "savePending: key=${connKey.take(6)}… dns=$vpnDns ipv6=$ipv6 hwid=$hwid fp=$tlsFingerprint mixedPort=$mixedPort allowLan=$allowLan dnsMode=$pendingDnsMode dnsStrategy=$pendingDnsStrategy mtu=$pendingMtu tlsFragment=$pendingTlsFragment")
     }
@@ -143,6 +151,10 @@ object WhispVpnPrep {
             putExtra(WhispVpnService.EXTRA_TUN_STACK, pendingTunStack)
             putExtra(WhispVpnService.EXTRA_QUIC, if (pendingQuic) "1" else "0")
             putExtra(WhispVpnService.EXTRA_SERVER_IPV6, pendingServerIpv6)
+            putExtra(WhispVpnService.EXTRA_PREWARM_CONNS, pendingPrewarmConns.toString())
+            putExtra(WhispVpnService.EXTRA_IDLE_CONNS, pendingIdleConns.toString())
+            putExtra(WhispVpnService.EXTRA_TLS_TCP_SPLIT, if (pendingTlsTcpSplit) "1" else "0")
+            putExtra(WhispVpnService.EXTRA_AUTO_EVOLVE, if (pendingAutoEvolve) "1" else "0")
         }
         ctx.startForegroundService(intent)
     }
