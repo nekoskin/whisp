@@ -20,12 +20,12 @@ mod tun_helper;
 use go_client::{GoClientConfig, GoClientManager};
 use mihomo::MihomoManager;
 
+#[cfg(not(target_os = "android"))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 include!(concat!(env!("OUT_DIR"), "/sidecar_hashes.rs"));
 
-#[cfg(not(target_os = "android"))]
 fn tunnel_socks_pass(conn_key: &str) -> String {
     if conn_key.is_empty() {
         return String::new();
