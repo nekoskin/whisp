@@ -996,6 +996,7 @@ mod tests {
             let curl = Path::new(CURL);
 
             let socks = required(SOCKS_ENV);
+            let socks_pass = std::env::var("WHISP_TUN_SOCKS_PASS").unwrap_or_default();
             let server_host = required(SERVER_HOST_ENV);
             let rules = [
                 rule(PROCESS_RULE, &required(SERVER_PROCESS_ENV), DIRECT_ACTION),
@@ -1024,7 +1025,7 @@ mod tests {
                 secret: "",
                 kill_switch: false,
                 vpn_dns: "",
-                tunnel_socks_pass: "",
+                tunnel_socks_pass: &socks_pass,
             });
             let fake_range = fake_ip_range(&config_text);
             let config = work.join("config.yaml");
